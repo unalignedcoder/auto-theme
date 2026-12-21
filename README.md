@@ -21,11 +21,11 @@ This script is designed to run in the background as a scheduled task, ensuring t
 
 It operates <ins>almost entirely offline</ins>. It only connects to the internet to verify Location, in the case this is not retrievable from the system or is not provided by the user in the config file. 
 
-Sunrise and sunset calculations are done natively (optionally the user can request to do this via free api services such as sunrisesunset.io, but it is mostly unnecessary.) 
+Sunrise and sunset calculations are done natively (optionally the user can request to do this via free api services such as sunrisesunset.io, by setting `$useAPIdaylight = $true` in the config file, but it is mostly unnecessary.) 
 
 Alternatively, the script can operate on fixed hours provided by the user.
 
-When run from terminal, using the `./at.ps1 --Toggle`[^2] command (or just `./at.ps1` with no parameters), the script will 'toggle' the theme mode and then exit, <ins>ignoring any scheduled event</ins>.
+When run from terminal, using the `./at.ps1 -Toggle`[^2] command (or just `./at.ps1` with no parameters), the script will 'toggle' the theme mode and then exit, <ins>ignoring any scheduled event</ins>.
 
 ![GIF 13 03 2025 1-30-58](https://github.com/user-attachments/assets/5ea7e34d-4e55-4cd4-a629-73f92ef2436c "The command can be run in terminal in verbose mode.")
 <br /><sup>The command `.\at.ps1` can be run in terminal in verbose mode.</sup>
@@ -47,13 +47,13 @@ When run from terminal, using the `./at.ps1 --Toggle`[^2] command (or just `./at
 
 4) Run the script `./at-setup.ps1`[^2] to create the main scheduled task and the desktop context menu. The script will ask for system privileges if not run as admin, and then proceed to create and launch the "Auto Theme" task. 
 
-6) (alternative) You can of course create the task yourself using Task Scheduler, setting the triggers to anything you prefer. In this case, here's what the task's Action could look like:
+5) (alternative) You can of course create the task yourself using Task Scheduler, setting the triggers to anything you prefer. In this case, here's what the task's Action could look like:
 	- Program/script: `conhost.exe`
 	- Add arguments: `--headless Powershell.exe -WindowStyle Hidden -NonInteractive -ExecutionPolicy Bypass -NoProfile -File "C:\path\to\at.ps1"`
 	- Run with highest privileges.  
 Notice that `conhost --headless` allows for complete invisibility of the console window. <b>It is advisable to always add the "On Workstation Unlock" trigger to the task. When the workstation is locked, the task may be unable to apply the theme fully, leaving out slideshow customizations and resulting in a hybrid "Custom" theme.</b> 
 
-7) When triggered, the task will then run the script `at.ps1`. The script itself will schedule the next temporary task ("Sunrise Theme" or "Sunset theme") to run at the next required theme change time, whether set by the user or identified through user location. These task will be overwritten as a matter of course, to avoid clutter.
+6) When triggered, the task will then run the script `at.ps1`. The script itself will schedule the next temporary task ("Sunrise Theme" or "Sunset theme") to run at the next required theme change time, whether set by the user or identified through user location. These task will be overwritten as a matter of course, to avoid clutter.
 
 ## Usage
 This script is designed to run from Task Scheduler, and after the initial setup doesn't need interaction from the user.
@@ -69,7 +69,7 @@ Run `./at-setup.ps1 -Uninstall` to remove everything the script has put on the s
 The script folder itself is left alone: delete it, along with `at-state.ini` and the log files, to finish. System settings that the script may have changed, such as the theme currently in use or Windows Spotlight are also left as they are, and can be put back from Windows Settings.
 
 ## Extra apps
-Workarounds have been added for a number of apps which do not toggle theme gracefully when the system theme changes. More details in the Config file.
+Workarounds have been added for a number of apps which do not toggle theme gracefully when the system theme changes: Process Explorer, True Launch Bar, MusicBee and T-Clock. More details in the Config file.
 
 <p>&nbsp;</p>
 
@@ -78,6 +78,16 @@ Workarounds have been added for a number of apps which do not toggle theme grace
 <p>&nbsp;</p>
 
 ## Changelog
+
+### v1.0.49 (2026-12-21)
+- Added an option to restart MusicBee when the theme changes, so that it picks up the new theme. See `$restartMusicBee` in `at-config.ps1`
+- Fixed Process Explorer being closed but not reopened when `$restartProcexpElevated = $false`
+- Fixed the online daylight option, and added its missing `$useAPIdaylight` setting back to `at-config.ps1`
+- Fixed `$showWallName`, which had no effect: theme notifications can show the wallpaper name again
+- Toggling without `.theme` files now shows "Light mode" or "Dark mode" in the notification, instead of a placeholder theme name
+- Minor fixes and code polishing
+
+
 
 ### v1.0.48 (2026-08-17)
 - Added the ability to change the **Lock Screen picture** along with the Desktop background

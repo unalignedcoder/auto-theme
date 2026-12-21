@@ -21,13 +21,11 @@
 	https://github.com/unalignedcoder/auto-theme/
 
 .NOTES
-	- Added the ability to change the Lock Screen picture along with the Desktop background
-	- The setup script now warns when the feature is enabled under PowerShell 7, or when Windows Spotlight is left on
-	- Fixed `$randomizeWallpaper = $false`, which used to freeze the slideshow on a single picture. When not randomized, now Light and Dark walls each keep their own place in the sequence, so switching mode resumes that folder where it left off rather than restarting it
-	- The script now keeps some specific variables either in Registry or an .ini file (not compatible with rainmeter). See `at-config.ps1` for more info
-	- The "Wallpaper name" registry entry has been moved to a differen registry key. Make sure you update your rainmeter skin accordingly
-	- Extra apps are no longer restarted and no notification is sent when nothing has actually changed
-	- The setup script has been improved to include an `-Uninstall` switch, which cleans all leftovers
+	- Added an option to restart MusicBee when the theme changes, so that it picks up the new theme. See `$restartMusicBee` in `at-config.ps1`
+	- Fixed Process Explorer being closed but not reopened when `$restartProcexpElevated = $false`
+	- Fixed the online daylight option, and added its missing `$useAPIdaylight` setting back to `at-config.ps1`
+	- Fixed `$showWallName`, which had no effect: theme notifications can show the wallpaper name again
+	- Toggling without `.theme` files now shows "Light mode" or "Dark mode" in the notification, instead of a placeholder theme name
 	- Minor fixes and code polishing
 #>
 
@@ -42,7 +40,7 @@ param (
 # ============= Script Version ==============
 
 	# This is automatically updated
-	$scriptVersion = "1.0.48"
+	$scriptVersion = "1.0.49"
 
 # ============= Config file ==============
 
@@ -178,7 +176,7 @@ param (
 
 			try {
 
-				Write-Log "Installing the BurnToast Notifications module"
+				Write-Log "Installing the BurntToast Notifications module"
 				Install-Module -Name BurntToast -Scope CurrentUser -Force -AllowClobber -SkipPublisherCheck -Confirm:$false
 
 			} catch {
@@ -193,7 +191,7 @@ param (
 
 			try {
 
-				Write-Log "Creating BurnToast notification"  -verboseMessage $true
+				Write-Log "Creating BurntToast notification"  -verboseMessage $true
 
 				# create Burntoast header
 				$BurnHeader = New-BTHeader -Title 'Auto Theme'
@@ -773,21 +771,73 @@ param (
 
 			} else {
 
-				<# If not elevated, we close and restart via COM.
-				Note: We manually handle the pathing here since Restart-ProcessExplorer uses Start-Process. #>
-				$proc = Get-Process | Where-Object { $_.ProcessName -match "procexp(64)?" }
-				if ($proc) {
-					$exePath = ($proc | Select-Object -First 1).Path
-					Stop-Process -Id $proc.Id -Force
-					Start-Sleep -Seconds 2
-					Start-ProcessUnelevated -FilePath $exePath -ArgumentList "-t"
-				}
-
+				# If not elevated, we restart via COM, using the path captured before closing it
+				Start-ProcessUnelevated -FilePath $exePath -ArgumentList "-t"
 				Write-Log "Started Process Explorer without elevated rights." -verboseMessage $true
 			}
 
 		} else {
 			Write-Log "Process Explorer is not running. No restart needed." -verboseMessage $true
+		}
+	}
+
+	# Restart MusicBee. A gentle close only minimises it to tray, so we force it (it forgets the playing track)
+	function Restart-MusicBee {
+
+		$MB = Get-Process -Name "MusicBee" -ErrorAction SilentlyContinue
+
+		if ($MB) {
+
+			$firstProc = $MB | Select-Object -First 1
+
+			# Path, the usual way (works when elevated)
+			$exePath = $firstProc.Path
+			if (-not $exePath) {
+				$exePath = (Get-CimInstance Win32_Process -Filter "ProcessId = $($firstProc.Id)" -ErrorAction SilentlyContinue).ExecutablePath
+			}
+
+			# Unelevated, both of the above come back empty: ask Windows with limited query rights instead
+			if (-not $exePath) {
+				try {
+					if (-not ('AutoTheme.ProcPath' -as [type])) {
+						Add-Type -Namespace AutoTheme -Name ProcPath -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern System.IntPtr OpenProcess(uint access, bool inherit, int pid);
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern bool QueryFullProcessImageName(System.IntPtr hProcess, int flags, System.Text.StringBuilder name, ref int size);
+[DllImport("kernel32.dll")]
+public static extern bool CloseHandle(System.IntPtr h);
+'@
+					}
+					# 0x1000 = PROCESS_QUERY_LIMITED_INFORMATION
+					$h = [AutoTheme.ProcPath]::OpenProcess(0x1000, $false, $firstProc.Id)
+					if ($h -ne [IntPtr]::Zero) {
+						$sb = New-Object System.Text.StringBuilder 1024
+						$len = $sb.Capacity
+						if ([AutoTheme.ProcPath]::QueryFullProcessImageName($h, 0, $sb, [ref]$len)) { $exePath = $sb.ToString() }
+						[void][AutoTheme.ProcPath]::CloseHandle($h)
+					}
+				} catch {
+					Write-Log "Could not query MusicBee's path: $_" -verboseMessage $true
+				}
+			}
+
+			Write-Log "Closing MusicBee..." -verboseMessage $true
+			$MB | Stop-Process -Force -ErrorAction SilentlyContinue
+			$MB | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+
+			if ($exePath) {
+
+				Write-Log "Restarting MusicBee: $exePath" -verboseMessage $true
+				Start-ProcessUnelevated -FilePath $exePath
+
+			} else {
+
+				Write-Log "Error: Could not retrieve MusicBee's path." -verboseMessage $true
+			}
+
+		} else {
+			Write-Log "MusicBee is not running. No restart needed." -verboseMessage $true
 		}
 	}
 
@@ -836,7 +886,7 @@ param (
 		$explorer = Get-Process | Where-Object { $_.ProcessName -eq "explorer" } -ErrorAction SilentlyContinue
 
 		# Start if it hasn't already started (avoids new window)
-		if (-Not ($explorer)) {Start-ProcessUnelevated "explorer.exe" -ErrorAction SilentlyContinue}
+		if (-Not ($explorer)) {Start-ProcessUnelevated "explorer.exe"}
 
 		Write-Log "Windows Explorer restarted." -verboseMessage $true
 	}
@@ -853,7 +903,7 @@ param (
 			# extra apps
 			if ($restartProcexp) {Restart-ProcessExplorer}
 			if ($customizeTrueLaunch) {Update-TrueLaunch -themeMode $themeMode }
-			if ($RestartMusicBee) {Restart-MusicBee}
+			if ($restartMusicBee) {Restart-MusicBee}
 			if ($updateTClockColor) {Set-TClockColor -ThemeMode $themeMode}
 
 			# Restart Explorer
@@ -888,7 +938,7 @@ param (
 				Start-Process -FilePath "powershell.exe" -ArgumentList $argList -Verb RunAs -WindowStyle Hidden
 				exit 0
 			} catch {
-				Write-Log "Elevation failed: $_" -Level Error
+				Write-Log "Elevation failed: $_"
 				exit 1
 			}
 		}
@@ -1096,25 +1146,25 @@ param (
         switch ($terminalVisibility) {
             "ch" {
                 $exe = "conhost.exe"
-                $arguments = "--headless PowerShell.exe $psArgs"
+                $taskArgs = "--headless PowerShell.exe $psArgs"
             }
             "wt" {
                 if (Get-Command "wt.exe" -ErrorAction SilentlyContinue) {
                     $exe = "wt.exe"
-                    $arguments = "-w 0 nt PowerShell.exe -NoLogo $psArgs"
+                    $taskArgs = "-w 0 nt PowerShell.exe -NoLogo $psArgs"
                 } else {
                     $exe = "PowerShell.exe"
-                    $arguments = $psArgs
+                    $taskArgs = $psArgs
                 }
             }
             Default {
                 $exe = "PowerShell.exe"
-                $arguments = $psArgs
+                $taskArgs = $psArgs
             }
         }
 
         # Create Action and Trigger
-        $action = New-ScheduledTaskAction -Execute $exe -Argument $arguments
+        $action = New-ScheduledTaskAction -Execute $exe -Argument $taskArgs
 
         if ($useFixedHours -and ($Name -eq "Auto Theme fixed sunrise" -or $Name -eq "Auto Theme fixed sunset")) {
             $timeOfDay = $NextTriggerTime.ToString("HH:mm")
@@ -1170,14 +1220,14 @@ param (
         if ($isCurrentlyDark) {
 
             $mode = "light"
-            $label = $themeLight # Or "Light Mode" if $themeLight is null
+            $label = if ($useThemeFiles) { $themeLight } else { "Light mode" }
             $targetPath = $lightPath
             $wallPath = $wallLightPath
 
         } else {
 
             $mode = "dark"
-            $label = $themeDark
+            $label = if ($useThemeFiles) { $themeDark } else { "Dark mode" }
             $targetPath = $darkPath
             $wallPath = $wallDarkPath
 
@@ -1210,7 +1260,7 @@ param (
         Update-Apps -themeMode $mode
 
 		# Send notification
-        Send-ThemeNotification -MainLine "Theme toggled. $label activated." # -SelectedWallpaper $selectedWall
+        Send-ThemeNotification -MainLine "Theme toggled. $label activated." -SelectedWallpaper $selectedWall
 
     }
 
@@ -1335,13 +1385,15 @@ param (
 
                 Write-Log "Using online API to get daylight times." -verboseMessage $true
 
-                # Extract latitude, longitude and timezone for API call
-                $tzid = $location.Timezone
+                <# The configured timezone belongs to the configured coordinates. For any other
+                location we leave it out, and the API works it out from the coordinates. #>
+                $tzParam = if ($useUserLoc -and $UserTzid) { "&timezone=$UserTzid" } else { "" }
+                $TomorrowDate = $Now.AddDays(1).ToString("yyyy-MM-dd")
 
                 # Either API can be used, but the first one may have faulty control over DateTime formatting
-                # $APIurl1 = "https://api.sunrise-sunset.org/json?lat=$lat&lng=$lng&date=$NowDate&tzid=$tzid"
-                $APIurl2 = "https://api.sunrisesunset.io/json?lat=$lat&lng=$lng&date=$NowDate&timezone=$tzid"
-                $url = $APIurl2
+                # $APIurl1 = "https://api.sunrise-sunset.org/json?lat=$lat&lng=$lng&date=$NowDate&tzid=$UserTzid"
+                $APIurl2 = "https://api.sunrisesunset.io/json?lat=$lat&lng=$lng$tzParam"
+                $url = "$APIurl2&date=$NowDate"
                 Write-Log "Using this API call = $url" -verboseMessage $true
 
                 try {
@@ -1360,14 +1412,14 @@ param (
                     $Sunset = [DateTime]::ParseExact($SunsetString, "h:mm:ss tt yyyy-MM-dd", [System.Globalization.CultureInfo]::InvariantCulture)
 
                     # second query for tomorrow
-                    $TomorrowDaylight = (Invoke-RestMethod "$url&date=tomorrow").results
+                    $TomorrowDaylight = (Invoke-RestMethod "$APIurl2&date=$TomorrowDate").results
 
                     $TomorrowSunriseTimeString = $TomorrowDaylight.sunrise
                     $TomorrowSunriseDateString = $TomorrowDaylight.date
                     $TomorrowSunriseString =  "$TomorrowSunriseTimeString $TomorrowSunriseDateString"
                     $TomorrowSunrise = [DateTime]::ParseExact($TomorrowSunriseString, "h:mm:ss tt yyyy-MM-dd", [System.Globalization.CultureInfo]::InvariantCulture)
                 } catch {
-                    Write-Log "Online API failed. Falling back to internal calculation." -Level Warning
+                    Write-Log "Online API failed. Falling back to internal calculation."
                     $useAPIdaylight = $false # Trigger internal calculation fallback
                 }
             }
@@ -1443,7 +1495,7 @@ param (
 					Write-Log "$themeLight is already active. Next trigger at: $NextTriggerTime"
 
 					# Set the wallpaper, grab its name
-					$selectedWall = Get-WallpaperName -wallpaperDirectory $wallLightPath -themeFilePath $lightPath
+					$null = Get-WallpaperName -wallpaperDirectory $wallLightPath -themeFilePath $lightPath
 
 				} else {
 
@@ -1462,7 +1514,7 @@ param (
 					Write-Log $mainLine
 
 					# Send notification
-					Send-ThemeNotification -MainLine $mainLine # -SelectedWallpaper $selectedWall
+					Send-ThemeNotification -MainLine $mainLine -SelectedWallpaper $selectedWall
 
 				}
 
@@ -1475,7 +1527,7 @@ param (
 					Write-Log "$mode mode is already active. Next trigger at: $NextTriggerTime"
 
 					# Set the wallpaper, grab its name
-					$selectedWall = & $workerPath -Path $wallLightPath -ThemeSwitch -InformationAction Continue
+					$null = & $workerPath -Path $wallLightPath -ThemeSwitch -InformationAction Continue
 
 					# Start rotating wallpapers via task
 					Set-WallpaperRotationTask -Mode $mode
@@ -1500,7 +1552,7 @@ param (
 					Write-Log $mainLine
 
 					# Send notification
-					Send-ThemeNotification -MainLine $mainLine # -SelectedWallpaper $selectedWall
+					Send-ThemeNotification -MainLine $mainLine -SelectedWallpaper $selectedWall
 
 				}
 			}
@@ -1529,7 +1581,7 @@ param (
 					Write-Log "$themeDark is already active. Next trigger at: $NextTriggerTime"
 
 					# Set the wallpaper, grab its name
-					$selectedWall = Get-WallpaperName -wallpaperDirectory $wallDarkPath -themeFilePath $darkPath
+					$null = Get-WallpaperName -wallpaperDirectory $wallDarkPath -themeFilePath $darkPath
 
 				} else {
 
@@ -1548,7 +1600,7 @@ param (
 					Write-Log $mainLine
 
 					# Send notification
-					Send-ThemeNotification -MainLine $mainLine # -SelectedWallpaper $selectedWall
+					Send-ThemeNotification -MainLine $mainLine -SelectedWallpaper $selectedWall
 
 				}
 
@@ -1562,7 +1614,7 @@ param (
 					Write-Log "$mode mode is already active. Next trigger at: $NextTriggerTime"
 
 					# Set the wallpaper, grab its name
-					$selectedWall = & $workerPath -Path $wallDarkPath -ThemeSwitch -InformationAction Continue
+					$null = & $workerPath -Path $wallDarkPath -ThemeSwitch -InformationAction Continue
 
 					# Start rotating wallpapers via task
 					Set-WallpaperRotationTask -Mode $mode
@@ -1587,7 +1639,7 @@ param (
 					Write-Log $mainLine
 
 					# Send notification
-					Send-ThemeNotification -MainLine $mainLine # -SelectedWallpaper $selectedWall
+					Send-ThemeNotification -MainLine $mainLine -SelectedWallpaper $selectedWall
 				}
 			}
 

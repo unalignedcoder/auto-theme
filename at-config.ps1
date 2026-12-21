@@ -43,7 +43,7 @@
 
 	<# The Config Name of your Rainmeter skin. 
     This is the relative path from your 'Skins' folder to the folder containing the `.ini` file.
-    Example: If the skin is in 'Skns\AutoTheme\Wallpaper\at.ini', use "AutoTheme\Wallpaper" You can find in the repository a functional example of a skin that shows the wallpaper name at the bottom of the screen. #>
+    Example: If the skin is in 'Skins\AutoTheme\Wallpaper\at.ini', use "AutoTheme\Wallpaper" You can find in the repository a functional example of a skin that shows the wallpaper name at the bottom of the screen. #>
 	$rainmeterSkinName = "auto-theme"
 	$rainmeterSkinFile   = "auto-theme.ini"
 
@@ -90,10 +90,14 @@
 	<# User-defined coordinates and timezone. You can obtain your coordinates from Google or similar services.
 	You can find a list of timezone identifiers at this url:
 	https://en.wikipedia.org/wiki/List_of_tz_database_time_zones 
-	* Only relevant if `$useUserLoc = $true`#>
+	* Only relevant if `$useUserLoc = $true`. The timezone is only used when `$useAPIdaylight = $true` as well. #>
 	$userLat = "40.7128"
 	$userLng = "-74.0060"
 	$UserTzid = "America/New_York"
+
+	<# If `$true`, sunrise and sunset times are requested from the free online service sunrisesunset.io, which receives your coordinates. If `$false`, they are calculated offline by the script itself. The offline calculation is also used whenever the service cannot be reached.
+	* Only relevant when `$useFixedHours = $false` #>
+	$useAPIdaylight = $false
 
 	<# Add or remove minutes to Sunrise and Sunset times. This can help	to account for local peculiarities. Values can be negative, for example, -30 means the event triggers 30 minutes earlier. #>
 	$sunriseOffset = 0
@@ -113,9 +117,14 @@
 	# If `$false`, it will be restarted as a standard user. All other apps are restarted as standard user.
 	$restartProcexpElevated = $true
 
-	<# Change TrueLaunchBar colors (will cause Explorer to be restarted.) Look into the 'Update-TrueLaunchBar-colors' function for more details #>
+	<# Change TrueLaunchBar colors (will cause Explorer to be restarted.) Look into the 'Update-TrueLaunch' function for more details #>
 	$customizeTrueLaunch = $false
 	$trueLaunchIniFilePath = Join-Path $Env:APPDATA "Tordex\True Launch Bar\settings\setup.ini"
+
+	<# MusicBee will not switch its own theme unless restarted. 
+	Setting this to $true causes MB to forget the last track it was playing when restarted.
+	This is harmless, but MB will restart non-playing, with the previous track selected. #>
+	$restartMusicBee = $false
 
 	<# Changes color in the T-Clock font, so that it adapts to the current theme. When T-Clock redraws the clock background based on accent color, it may cause the taskbar to crash or flicker. #>
 	$tClockPath = "C:\Path\to\T-Clock\Clock64.exe"

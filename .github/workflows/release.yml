@@ -85,9 +85,9 @@ jobs:
         echo "EOF" >> $GITHUB_ENV
 
     # create the zip file for the release
-    # skipped when the tag already exists, since no release will be made
+    # built on both paths: a new release needs it, and an unchanged version
+    # still wants its published zip refreshed with whatever just landed
     - name: Zip files
-      if: env.TAG_EXISTS == 'false'
       run: |
         mkdir -p release
         cp at.ps1 at-config.ps1 at-setup.ps1 at.png at-wallpaper.ps1 AutoTheme.ps1 LICENSE README.md release/
@@ -110,3 +110,33 @@ jobs:
         prerelease: false
         files: ${{ env.ZIP_FILE }}
         token: ${{ secrets.PAT_GITHUB }} # rather than ${{ secrets.GITHUB_TOKEN }}
+
+    # ---------------------------------------------------------------------
+    # The version was NOT bumped (git bump -NoBump): a typo fix, a README
+    # tweak, something that does not deserve a release of its own. No tag and
+    # no release are created - the existing ones are brought up to date so the
+    # download does not keep serving superseded files.
+    # ---------------------------------------------------------------------
+
+    # the tag was left on the commit that first carried this version, so it
+    # would disagree with the zip we are about to attach. Move it forward.
+    - name: Move tag to this commit (version unchanged)
+      if: env.TAG_EXISTS == 'true'
+      run: |
+        git tag -f -a "v$NEW_VERSION" -m "Release version $NEW_VERSION"
+        git push --force origin "v$NEW_VERSION"
+
+    # replace the attached zip in place. --clobber overwrites the asset of the
+    # same name; without it the upload fails because the name is already taken.
+    # Nothing happens if no release was ever published for this tag.
+    - name: Refresh the release zip (version unchanged)
+      if: env.TAG_EXISTS == 'true'
+      env:
+        GH_TOKEN: ${{ secrets.PAT_GITHUB }}
+      run: |
+        if gh release view "v$NEW_VERSION" >/dev/null 2>&1; then
+          echo "Refreshing asset $ZIP_FILE on release v$NEW_VERSION"
+          gh release upload "v$NEW_VERSION" "$ZIP_FILE" --clobber
+        else
+          echo "No release exists for tag v$NEW_VERSION - nothing to refresh."
+        fi
